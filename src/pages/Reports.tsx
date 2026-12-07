@@ -290,12 +290,12 @@ export function ReportsPage() {
         }
     };
 
-    const handleDownloadTariffReport = () => {
+    const handleDownloadTariffReport = (client = false) => {
         if (!tariffReport) {
             alert('Please generate a tariff report first');
             return;
         }
-        generateTariffReportPDF(tariffReport);
+        generateTariffReportPDF(tariffReport, { client });
     };
 
     const handleDownloadTariffReportCSV = () => {
@@ -337,11 +337,19 @@ export function ReportsPage() {
                     {tariffReport && (
                         <div className="flex items-center gap-2">
                             <button
-                                onClick={handleDownloadTariffReport}
+                                onClick={() => handleDownloadTariffReport()}
                                 className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-text-secondary border border-border rounded-lg bg-card hover:bg-muted transition-colors shadow-sm"
                             >
                                 <Download className="w-3.5 h-3.5" />
                                 PDF
+                            </button>
+                            <button
+                                onClick={() => handleDownloadTariffReport(true)}
+                                title="For the client: no service charge or tariff rate"
+                                className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-text-secondary border border-border rounded-lg bg-card hover:bg-muted transition-colors shadow-sm"
+                            >
+                                <Download className="w-3.5 h-3.5" />
+                                Client PDF
                             </button>
                             <button
                                 onClick={handleDownloadTariffReportCSV}

@@ -166,7 +166,7 @@ function drawHeader(doc: jsPDF, title: string, subtitle: string, meta: MetaItem[
   return bannerHeight + 10;
 }
 
-function drawFooter(doc: jsPDF, footerRight: string) {
+function drawFooter(doc: jsPDF, footerRight: string, footerLeft = 'Alver Power Systems — Confidential · For internal and authorized use only') {
   const pageCount = doc.getNumberOfPages();
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -179,7 +179,7 @@ function drawFooter(doc: jsPDF, footerRight: string) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(...PDF_COLOR.slate);
-    doc.text('Alver Power Systems — Confidential · For internal and authorized use only', PAGE_MARGIN, pageHeight - 10);
+    doc.text(footerLeft, PAGE_MARGIN, pageHeight - 10);
 
     doc.text(footerRight, pageWidth - PAGE_MARGIN, pageHeight - 10, { align: 'right' });
     doc.text(`Page ${i} of ${pageCount}`, pageWidth / 2, pageHeight - 10, { align: 'center' });
@@ -316,7 +316,12 @@ function styledTable(
   return doc.lastAutoTable.finalY as number;
 }
 
-export function generateTariffReportPDF(report: TariffReport): void {
+/**
+ * `client: true` builds the copy that goes to the client: no rate per unit,
+ * no gross revenue / service charge, no per-meter revenue — only units,
+ * transactions and the amount payable to them.
+ */
+export function generateTariffReportPDF(report: TariffReport, { client = false } = {}): void {
   const doc = new jsPDF();
   const dateRange = getDateRange(report);
   const { rate, serviceCharge, payable } = computeRevenueBreakdown(report);
@@ -325,29 +330,37 @@ export function generateTariffReportPDF(report: TariffReport): void {
   let y = drawHeader(doc, 'Tariff Report', `Generated on ${new Date().toLocaleString('en-KE')}`, [
     { label: 'Tariff', value: report.tariff.name },
     { label: 'Provider', value: report.tariff.provider },
-    { label: 'Rate / Unit', value: fmt(rate) },
+    ...(client ? [] : [{ label: 'Rate / Unit', value: fmt(rate) }]),
     { label: 'Period', value: dateRange },
   ]);
 
   y = sectionTitle(doc, 'Key Metrics', y);
-  y = drawMetricCards(doc, y, [
-    { label: 'Total Meters', value: fmtNum(report.summary.totalMeters), caption: 'Active in period', color: 'blue' },
-    { label: 'Transactions', value: fmtNum(report.summary.totalTransactions), caption: 'Completed', color: 'green' },
-    { label: 'Total Units (kWh)', value: report.summary.totalUnits.toFixed(1), caption: 'Energy dispensed', color: 'amber' },
-    { label: 'Gross Revenue', value: fmt(grossRevenue), caption: 'Before deductions', color: 'violet' },
-  ]);
+  y = drawMetricCards(doc, y, client
+    ? [
+      { label: 'Transactions', value: fmtNum(report.summary.totalTransactions), caption: 'Completed', color: 'blue' },
+      { label: 'Total Units (kWh)', value: report.summary.totalUnits.toFixed(1), caption: 'Energy dispensed', color: 'amber' },
+      { label: 'Amount Payable', value: fmt(payable), caption: 'Payable to client', color: 'violet' },
+    ]
+    : [
+      { label: 'Total Meters', value: fmtNum(report.summary.totalMeters), caption: 'Active in period', color: 'blue' },
+      { label: 'Transactions', value: fmtNum(report.summary.totalTransactions), caption: 'Completed', color: 'green' },
+      { label: 'Total Units (kWh)', value: report.summary.totalUnits.toFixed(1), caption: 'Energy dispensed', color: 'amber' },
+      { label: 'Gross Revenue', value: fmt(grossRevenue), caption: 'Before deductions', color: 'violet' },
+    ]);
 
-  y = sectionTitle(doc, 'Revenue Breakdown', y);
-  y = drawProportionalBreakdown(
-    doc,
-    y + 6,
-    [
-      { label: 'Gross Revenue', value: fmt(grossRevenue), amount: grossRevenue, color: PDF_COLOR.violet },
-      { label: 'Service Charge', value: fmt(serviceCharge), amount: serviceCharge, color: PDF_COLOR.rose },
-      { label: 'Payable to Client', value: fmt(payable), amount: payable, color: PDF_COLOR.emerald },
-    ],
-    grossRevenue
-  );
+  if (!client) {
+    y = sectionTitle(doc, 'Revenue Breakdown', y);
+    y = drawProportionalBreakdown(
+      doc,
+      y + 6,
+      [
+        { label: 'Gross Revenue', value: fmt(grossRevenue), amount: grossRevenue, color: PDF_COLOR.violet },
+        { label: 'Service Charge', value: fmt(serviceCharge), amount: serviceCharge, color: PDF_COLOR.rose },
+        { label: 'Payable to Client', value: fmt(payable), amount: payable, color: PDF_COLOR.emerald },
+      ],
+      grossRevenue
+    );
+  }
 
   if (report.meterBreakdown.length > 0) {
     const sorted = [...report.meterBreakdown].sort((a, b) => b.totalRevenue - a.totalRevenue);
@@ -355,29 +368,27 @@ export function generateTariffReportPDF(report: TariffReport): void {
     const totalUnits = sorted.reduce((s, m) => s + m.totalUnits, 0);
     const totalRev = sorted.reduce((s, m) => s + m.totalRevenue, 0);
 
-    y = sectionTitle(doc, `Meter Breakdown (${sorted.length} meters)`, y);
-    styledTable(
-      doc,
-      y,
-      [['Meter Number', 'Transactions', 'Units (kWh)', 'Revenue']],
-      [
-        ...sorted.map((m: MeterBreakdown) => [
-          m.meterNumber,
-          fmtNum(m.transactionCount),
-          m?.totalUnits?.toFixed(2),
-          fmt(m.totalRevenue),
-        ]),
-        ['Totals', fmtNum(totalTxns), totalUnits.toFixed(2), fmt(totalRev)],
-      ],
-      { 0: { fontStyle: 'bold' } }
-    );
+    y = sectionTitle(doc, client ? 'Transaction Breakdown' : `Meter Breakdown (${sorted.length} meters)`, y);
+    const head = ['Meter Number', 'Transactions', 'Units (kWh)', ...(client ? [] : ['Revenue'])];
+    const rows = sorted.map((m: MeterBreakdown) => [
+      m.meterNumber,
+      fmtNum(m.transactionCount),
+      m?.totalUnits?.toFixed(2),
+      ...(client ? [] : [fmt(m.totalRevenue)]),
+    ]);
+    const totals = ['Totals', fmtNum(totalTxns), totalUnits.toFixed(2), ...(client ? [] : [fmt(totalRev)])];
+    styledTable(doc, y, [head], [...rows, totals], { 0: { fontStyle: 'bold' } });
   }
 
-  drawFooter(doc, `Tariff: ${report.tariff.name} · ${dateRange}`);
+  drawFooter(
+    doc,
+    `Tariff: ${report.tariff.name} · ${dateRange}`,
+    client ? 'Alver Power Systems — Confidential' : undefined
+  );
 
   const tariffName = report.tariff.name.replace(/[^a-zA-Z0-9]/g, '_');
   const rangeSuffix = dateRange.replace(/[^a-zA-Z0-9]/g, '_');
-  doc.save(`Alver_Tariff_Report_${tariffName}_${rangeSuffix}.pdf`);
+  doc.save(`Alver_Tariff_Report_${tariffName}_${rangeSuffix}${client ? '_Client' : ''}.pdf`);
 }
 
 // =============================================================================
